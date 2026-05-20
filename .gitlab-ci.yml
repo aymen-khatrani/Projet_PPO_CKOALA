@@ -1,0 +1,84 @@
+stages:
+  - compile
+  - compile-tests
+  - test
+  - coverage
+
+image: eclipse-temurin:17-jdk
+
+variables:
+  SRC_FOLDER: "src"
+  TEST_FOLDER: "test"
+  BUILD_FOLDER: "out"
+
+  JUNIT_URL: "https://repo1.maven.org/maven2/org/junit/platform/junit-platform-console-standalone/1.9.3/junit-platform-console-standalone-1.9.3.jar"
+  JUNIT_LOCAL: "lib/junit.jar"
+
+  JACOCO_URL: "https://repo1.maven.org/maven2/org/jacoco/org.jacoco.cli/0.8.11/org.jacoco.cli-0.8.11-nodeps.jar"
+  JACOCO_AGENT_URL: "https://repo1.maven.org/maven2/org/jacoco/org.jacoco.agent/0.8.11/org.jacoco.agent-0.8.11-runtime.jar"
+
+  JACOCO_CLI: "lib/jacoco-cli.jar"
+  JACOCO_AGENT: "lib/jacoco-agent.jar"
+
+before_script:
+  - apt-get update && apt-get install -y curl
+  - mkdir -p lib
+  - curl -L "$JUNIT_URL" -o "$JUNIT_LOCAL"
+  - curl -L "$JACOCO_URL" -o "$JACOCO_CLI"
+  - curl -L "$JACOCO_AGENT_URL" -o "$JACOCO_AGENT"
+
+compile:
+  stage: compile
+  script:
+    - mkdir -p $BUILD_FOLDER/classes
+    - javac -d $BUILD_FOLDER/classes $(find $SRC_FOLDER -name "*.java")
+  artifacts:
+    paths:
+      - $BUILD_FOLDER/classes
+
+compile-tests:
+  stage: compile-tests
+  dependencies:
+    - compile
+  script:
+    - mkdir -p $BUILD_FOLDER/test-classes
+    - javac -cp "$JUNIT_LOCAL:$BUILD_FOLDER/classes" -d $BUILD_FOLDER/test-classes $(find $TEST_FOLDER -name "*.java")
+  artifacts:
+    paths:
+      - $BUILD_FOLDER/test-classes
+
+run-tests:
+  stage: test
+  dependencies:
+    - compile
+    - compile-tests
+  script:
+    - |
+      java -javaagent:$JACOCO_AGENT=destfile=$BUILD_FOLDER/jacoco.exec \
+           -cp "$JUNIT_LOCAL:$BUILD_FOLDER/classes:$BUILD_FOLDER/test-classes" \
+           org.junit.platform.console.ConsoleLauncher \
+           --scan-class-path --details tree
+  artifacts:
+    paths:
+      - $BUILD_FOLDER/jacoco.exec
+
+coverage:
+  stage: coverage
+  dependencies:
+    - run-tests
+    - compile
+  script:
+    - mkdir -p $BUILD_FOLDER/coverage
+    - |
+      java -jar "$JACOCO_CLI" report "$BUILD_FOLDER/jacoco.exec" \
+        --classfiles "$BUILD_FOLDER/classes" \
+        --sourcefiles "$SRC_FOLDER" \
+        --html "$BUILD_FOLDER/coverage" \
+        --xml "$BUILD_FOLDER/coverage/jacoco.xml"
+  artifacts:
+    reports:
+      coverage_report:
+        coverage_format: cobertura
+        path: $BUILD_FOLDER/coverage/jacoco.xml
+    paths:
+      - $BUILD_FOLDER/coverage
